@@ -18,9 +18,7 @@ SECRET_KEY = "django-insecure-6zkub1e9%3(6ro8qlhib*u+c3qa6wr8x+_#*yys!$#r1h2pqvd
 DEBUG = True
 
 # Allow connections from other systems
-ALLOWED_HOSTS = ['192.168.1.228', 'localhost', '127.0.0.1', 'gh19f0pl-8000.inc1.devtunnels.ms']
-# Or for testing:
-# ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = ['10.176.206.86', 'localhost', '127.0.0.1', '192.168.1.228', '*']
 
 # Application definition - API-focused apps with admin panel support
 INSTALLED_APPS = [
@@ -33,7 +31,10 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt",
     "corsheaders",
-    "accounts",
+    "Auntheaction_app",
+    "Role_app",
+    "masterid_app",  # Master ID and upload models management
+    "detection_app",  # Frame detection functionality
 ]
 
 # Middleware for API application with admin panel support
@@ -68,14 +69,26 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "Frames.wsgi.application"
 
-# Database
+# Database - PostgreSQL Configuration
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-        
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': 'frames_db',         # your database name
+        'USER': 'postgres',            # your PostgreSQL username
+        'PASSWORD': 'SYSTEM',   # your PostgreSQL password
+        'HOST': 'localhost',
+        'PORT': '5432',
     }
 }
+
+# SQLite Configuration (backup - commented out)
+# DATABASES = {
+#     "default": {
+#         "ENGINE": "django.db.backends.sqlite3",
+#         "NAME": BASE_DIR / "db.sqlite3",
+#     }
+# }
+# }
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
