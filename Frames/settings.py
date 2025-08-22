@@ -17,7 +17,10 @@ SECRET_KEY = "django-insecure-6zkub1e9%3(6ro8qlhib*u+c3qa6wr8x+_#*yys!$#r1h2pqvd
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+# Allow connections from other systems
+ALLOWED_HOSTS = ['192.168.1.228', 'localhost', '127.0.0.1', 'gh19f0pl-8000.inc1.devtunnels.ms']
+# Or for testing:
+# ALLOWED_HOSTS = ['*']
 
 # Application definition - API-focused apps with admin panel support
 INSTALLED_APPS = [
@@ -29,11 +32,13 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "rest_framework_simplejwt",
+    "corsheaders",
     "accounts",
 ]
 
 # Middleware for API application with admin panel support
 MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -96,6 +101,10 @@ USE_TZ = True
 # Static files (minimal configuration)
 STATIC_URL = "static/"
 
+# Media files configuration for file uploads
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+
 # Default primary key field type
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -116,9 +125,48 @@ REST_FRAMEWORK = {
 
 # JWT Configuration
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=24),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'UPDATE_LAST_LOGIN': False,
 }
+
+# CORS Configuration for API access from different origins
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:3000",  # React development server
+    "http://127.0.0.1:3000",
+    "http://localhost:8080",  # Vue development server
+    "http://127.0.0.1:8080",
+    "http://192.168.1.228:3000",  # Your network IP
+    "https://gh19f0pl-8000.inc1.devtunnels.ms",  # VS Code Dev Tunnel
+]
+
+# For development, you can also use:
+CORS_ALLOW_ALL_ORIGINS = True  # Only for development!
+
+# Allow credentials for authenticated requests
+CORS_ALLOW_CREDENTIALS = True
+
+# Allow all headers for API requests
+CORS_ALLOW_HEADERS = [
+    'accept',
+    'accept-encoding',
+    'authorization',
+    'content-type',
+    'dnt',
+    'origin',
+    'user-agent',
+    'x-csrftoken',
+    'x-requested-with',
+]
+
+# Allow common HTTP methods
+CORS_ALLOW_METHODS = [
+    'DELETE',
+    'GET',
+    'OPTIONS',
+    'PATCH',
+    'POST',
+    'PUT',
+]

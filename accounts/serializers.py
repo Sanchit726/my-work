@@ -27,7 +27,7 @@ class UploadModelSerializer(serializers.ModelSerializer):
     class Meta:
         model = UploadModel
         fields = ['id', 'item_code', 'brand', 'name', 'description', 'category', 
-                 'price', 'dynamic_attributes', 'uploaded_by', 'upload_date']
+                 'price', 'dynamic_attributes', 'image', 'excel_file', 'uploaded_by', 'upload_date']
         
     def validate(self, data):
         if not data.get('item_code'):
@@ -37,5 +37,5 @@ class UploadModelSerializer(serializers.ModelSerializer):
         return data
 
 class CustomLoginSerializer(serializers.Serializer):
-    username = serializers.CharField()
+    email = serializers.EmailField()
     password = serializers.CharField()

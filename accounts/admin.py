@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from .models import Role, UploadModel
+from .models import Role, UploadModel, UserProfile
 
 # Customize admin site headers
 admin.site.site_header = "Frames User Management System"
@@ -125,3 +125,19 @@ class UploadModelAdmin(admin.ModelAdmin):
         if not change:  # Creating new object
             obj.uploaded_by = request.user
         super().save_model(request, obj, form, change)
+
+@admin.register(UserProfile)
+class UserProfileAdmin(admin.ModelAdmin):
+    list_display = ['user', 'profile_image_display', 'created_at', 'updated_at']
+    list_filter = ['created_at', 'updated_at']
+    search_fields = ['user__username', 'user__first_name', 'user__last_name', 'user__email']
+    raw_id_fields = ['user']
+    readonly_fields = ['created_at', 'updated_at']
+    
+    def profile_image_display(self, obj):
+        """Display profile image in admin"""
+        if obj.profile_image:
+            return format_html('<img src="{}" width="50" height="50" style="border-radius: 50%;" />', obj.profile_image)
+        return format_html('<span style="color: gray;">No image</span>')
+    
+    profile_image_display.short_description = 'Profile Image'
