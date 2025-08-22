@@ -117,6 +117,15 @@
       "category": "Designer",
       "price": "290.00"
     },
+     {
+      "id": 20,
+      "item_code": "020",
+      "brand": "Under Armour",
+      "name": "Athletic Focus",
+      "description": "Sports performance glasses with anti-fog coating",
+      "category": "Sports",
+      "price": "85.00"
+    },
     {
       "id": 14,
       "item_code": "014",

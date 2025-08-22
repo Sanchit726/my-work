@@ -98,7 +98,7 @@ def process_frame_detection(image_file, clinic_name, shelf_name):
         import json
         
         # Generate unique shelf_id for this detection request
-        shelf_id = str(uuid.uuid4())
+        shelf_Id = str(uuid.uuid4())
         
         # Save uploaded image temporarily
         temp_filename = f"temp_upload_{uuid.uuid4().hex}.jpg"
@@ -118,12 +118,20 @@ def process_frame_detection(image_file, clinic_name, shelf_name):
         with open(json_filename, 'r') as f:
             json_data = json.load(f)
         
-        # Add itemCode field to each detected frame (null by default for manual entry)
-        if isinstance(json_data, dict) and 'frames' in json_data:
+        # Clean up temporary file references and add itemCode field
+        if isinstance(json_data, dict):
+            # Remove temporary file references from detection_summary
+            if 'detection_summary' in json_data:
+                summary = json_data['detection_summary']
+                # Remove temporary file paths
+                summary.pop('image_path', None)
+                summary.pop('image_name', None)
+            
             # Handle case where JSON has a 'frames' key containing the list
-            for frame in json_data['frames']:
-                if isinstance(frame, dict):
-                    frame["itemCode"] = None
+            if 'frames' in json_data:
+                for frame in json_data['frames']:
+                    if isinstance(frame, dict):
+                        frame["itemCode"] = None
         elif isinstance(json_data, list):
             # Handle case where JSON is directly a list of frames
             for frame in json_data:
@@ -141,7 +149,7 @@ def process_frame_detection(image_file, clinic_name, shelf_name):
         
         # Prepare response data with unique shelf_id
         response_data = {
-            "shelf_id": shelf_id,  # Unique identifier for this detection request
+            "shelf_Id": shelf_Id,  # Unique identifier for this detection request
             "clinic_name": clinic_name,
             "shelf_name": shelf_name,
             "updated_date": current_timestamp,  # Track when this shelf was last scanned
@@ -157,6 +165,9 @@ def process_frame_detection(image_file, clinic_name, shelf_name):
             }
         else:
             response_data["result_image_error"] = result_info["error"]
+        
+        # Store this detection result for the list API
+        store_detection_result(response_data.copy())
         
         return True, response_data, None  
     except Exception as e:
@@ -217,65 +228,152 @@ def frame_detection_update_view(request):
 # 4.3. FRAME DETECTION DELETE API
 @api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
-def frame_detection_delete_view(request):
-    """Delete frame detection record"""
-    record_id = request.data.get('id')
+def frame_detection_delete_view(request, shelf_id=None):
+    """Delete frame detection record by shelf_Id"""
+    # Get shelf_id from URL path, query parameters, or request body
+    if not shelf_id:
+        # Check query parameters first (for ?shelf_Id=xxx)
+        shelf_id = request.GET.get('shelf_Id') or request.GET.get('id')
+        
+        # If not in query params, check request body
+        if not shelf_id:
+            shelf_id = request.data.get('shelf_Id') or request.data.get('id')
     
-    if not record_id:
-        return create_response(error=True, message="Record ID is required", status_code=400, 
-                             message_code="BAD_REQUEST", error_message="Please provide record ID")
+    if not shelf_id:
+        return create_response(error=True, message="Shelf ID is required", status_code=400, 
+                             message_code="BAD_REQUEST", error_message="Please provide shelf_Id in URL path, query parameter, or request body")
     
-    return create_response(error=False, message="Frame detection record deleted", status_code=200, 
-                         message_code="OK", data={"deleted_id": record_id})
+    try:
+        global DETECTION_RESULTS_STORAGE
+        
+        # Find and remove the detection result with matching shelf_Id
+        initial_count = len(DETECTION_RESULTS_STORAGE)
+        DETECTION_RESULTS_STORAGE = [
+            result for result in DETECTION_RESULTS_STORAGE 
+            if result.get('shelf_Id') != shelf_id
+        ]
+        
+        # Check if any record was deleted
+        if len(DETECTION_RESULTS_STORAGE) < initial_count:
+            return create_response(error=False, message="Frame detection record deleted successfully", status_code=200, 
+                                 message_code="OK", data={"deleted_shelf_id": shelf_id, "remaining_scans": len(DETECTION_RESULTS_STORAGE)})
+        else:
+            return create_response(error=True, message="Frame detection record not found", status_code=404, 
+                                 message_code="NOT_FOUND", error_message=f"No scan found with shelf_Id: {shelf_id}")
+    
+    except Exception as e:
+        return create_response(error=True, message="Failed to delete scan record", status_code=500, 
+                             message_code="INTERNAL_SERVER_ERROR", error_message=str(e))
+
+# Global storage for detection results (in-memory)
+# In production, this should be stored in a database
+DETECTION_RESULTS_STORAGE = []
+
+def store_detection_result(detection_data):
+    """Store detection result in global storage"""
+    global DETECTION_RESULTS_STORAGE
+    DETECTION_RESULTS_STORAGE.append(detection_data)
+    # Keep only last 100 results to avoid memory issues
+    if len(DETECTION_RESULTS_STORAGE) > 100:
+        DETECTION_RESULTS_STORAGE = DETECTION_RESULTS_STORAGE[-100:]
 
 # 4.4. FRAME DETECTION LIST API
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def frame_detection_list_view(request):
-    """Get last scanned frame detection details"""
+    """Get all scanned frame detection results with their detection data (with pagination)"""
     try:
-        import os
-        import glob
-        import json
-        from datetime import datetime
+        global DETECTION_RESULTS_STORAGE
         
-        # Get the most recent detection result image
-        results_dir = os.path.join('media', 'detection_results')
-        if not os.path.exists(results_dir):
-            return create_response(error=True, message="No detection results found", status_code=404,
-                                 message_code="NOT_FOUND", error_message="No frame detection results available")
+        # Get pagination parameters
+        page = int(request.GET.get('page', 1))
+        limit = int(request.GET.get('limit', 10))
+        search = request.GET.get('search', '')
+        sort_field = request.GET.get('sortField', 'updated_date')
+        sort_order = request.GET.get('sortOrder', 'desc')
         
-        # Find the most recent detection result file
-        image_files = glob.glob(os.path.join(results_dir, 'detection_result_*.jpg'))
-        if not image_files:
-            return create_response(error=True, message="No detection results found", status_code=404,
-                                 message_code="NOT_FOUND", error_message="No frame detection results available")
+        # Always return success, even with empty list
+        if not DETECTION_RESULTS_STORAGE:
+            return create_response(error=False, message="No data found", status_code=200,
+                                 message_code="OK", data={
+                                     "scans": [],
+                                     "total_scans": 0,
+                                     "pagination": {
+                                         "page": page,
+                                         "limit": limit,
+                                         "total": 0,
+                                         "pages": 0
+                                     }
+                                 })
         
-        # Get the most recent file
-        latest_file = max(image_files, key=os.path.getctime)
-        filename = os.path.basename(latest_file)
+        # Start with all results
+        filtered_results = DETECTION_RESULTS_STORAGE.copy()
         
-        # Extract timestamp from filename (format: detection_result_YYYYMMDD_HHMMSS_uniqueid.jpg)
-        try:
-            timestamp_part = filename.split('_')[2] + '_' + filename.split('_')[3]
-            scan_time = datetime.strptime(timestamp_part, '%Y%m%d_%H%M%S')
-        except:
-            scan_time = datetime.fromtimestamp(os.path.getctime(latest_file))
+        # Apply search filter if provided
+        if search:
+            filtered_results = [
+                result for result in filtered_results
+                if (search.lower() in result.get('clinic_name', '').lower() or
+                    search.lower() in result.get('shelf_name', '').lower() or
+                    search.lower() in result.get('shelf_Id', '').lower())
+            ]
         
-        last_scan_data = {
-            "image_name": filename,
-            "image_path": latest_file,
-            "image_url": f"/media/detection_results/{filename}",
-            "last_scan_time": scan_time.isoformat(),
-            "file_size": os.path.getsize(latest_file),
-            "total_scans": len(image_files)
+        # Apply sorting
+        sort_fields = {
+            'updated_date': 'updated_date',
+            'clinic_name': 'clinic_name',
+            'shelf_name': 'shelf_name',
+            'shelf_Id': 'shelf_Id'
         }
         
-        return create_response(error=False, message="Last scan details retrieved successfully", status_code=200,
-                             message_code="OK", data=last_scan_data)
+        sort_key = sort_fields.get(sort_field, 'updated_date')
+        reverse_order = sort_order.lower() == 'desc'
+        
+        try:
+            sorted_results = sorted(filtered_results, 
+                                  key=lambda x: x.get(sort_key, ''), reverse=reverse_order)
+        except:
+            # Fallback to default sorting if there's an error
+            sorted_results = sorted(filtered_results, 
+                                  key=lambda x: x.get('updated_date', ''), reverse=True)
+        
+        # Count total after filtering
+        total_count = len(sorted_results)
+        
+        # Apply pagination
+        start = (page - 1) * limit
+        end = start + limit
+        paginated_results = sorted_results[start:end]
+        
+        # Calculate pagination info
+        total_pages = (total_count + limit - 1) // limit if total_count > 0 else 0
+        
+        # Prepare response data
+        response_data = {
+            "scans": paginated_results,
+            "total_scans": total_count,
+            "pagination": {
+                "page": page,
+                "limit": limit,
+                "total": total_count,
+                "pages": total_pages,
+                "has_next": page < total_pages,
+                "has_previous": page > 1
+            },
+            "latest_scan": sorted_results[0] if sorted_results else None,
+            "oldest_scan": sorted_results[-1] if sorted_results else None,
+            "filters_applied": {
+                "search": search,
+                "sort_field": sort_field,
+                "sort_order": sort_order
+            }
+        }
+        
+        return create_response(error=False, message="Shelf list fetched successfully", status_code=200,
+                             message_code="OK", data=response_data)
         
     except Exception as e:
-        return create_response(error=True, message="Failed to get scan details", status_code=500,
+        return create_response(error=True, message="Failed to get scan results", status_code=500,
                              message_code="INTERNAL_SERVER_ERROR", error_message=str(e))
 
 def validate_user_data(username, email, password):

@@ -39,15 +39,50 @@ def create_upload_model_view(request):
         import json
         import os
         
-        # Get mandatory fields
-        item_code = request.data.get('item_code')
-        brand = request.data.get('brand')
+        # Get data from either form data or JSON body
+        # Handle case-insensitive field names
+        if hasattr(request, 'data') and request.data:
+            # DRF parsed data (works for both JSON and form data)
+            item_code = (request.data.get('item_code') or 
+                        request.data.get('Item_code') or 
+                        request.data.get('ITEM_CODE') or
+                        request.data.get('itemCode'))
+            brand = (request.data.get('brand') or 
+                    request.data.get('Brand') or 
+                    request.data.get('BRAND'))
+        else:
+            # Fallback to POST data for form submissions
+            item_code = (request.POST.get('item_code') or 
+                        request.POST.get('Item_code') or 
+                        request.POST.get('ITEM_CODE') or
+                        request.POST.get('itemCode'))
+            brand = (request.POST.get('brand') or 
+                    request.POST.get('Brand') or 
+                    request.POST.get('BRAND'))
+        
+        # If the values are lists (from form data), get the first item
+        if isinstance(item_code, list) and item_code:
+            item_code = item_code[0]
+        if isinstance(brand, list) and brand:
+            brand = brand[0]
+        
+        # Debug: Let's see all the data being received
+        debug_info = {
+            "request_data_keys": list(request.data.keys()) if hasattr(request, 'data') else [],
+            "request_data_values": dict(request.data) if hasattr(request, 'data') else {},
+            "request_post_keys": list(request.POST.keys()) if hasattr(request, 'POST') else [],
+            "request_post_values": dict(request.POST) if hasattr(request, 'POST') else {},
+            "content_type": getattr(request, 'content_type', 'unknown'),
+            "method": request.method
+        }
         
         if not item_code or not brand:
             return create_response(error=True, message="Item code and brand are mandatory", status_code=400,
                                  message_code="BAD_REQUEST", error_message="Please provide both item_code and brand",
-                                 data={"required_fields": ["item_code", "brand"],
-                                       "optional_fields": ["name", "description", "category", "price", "image", "excel_file"]})
+                                 data={
+                                     "required_fields": ["item_code", "brand"],
+                                     "optional_fields": ["name", "description", "category", "price", "image", "excel_file"]
+                                 })
         
         # Load static test data
         json_path = os.path.join(os.path.dirname(__file__), 'static_test_data.json')
@@ -64,7 +99,9 @@ def create_upload_model_view(request):
         if not matching_frame:
             return create_response(error=True, message=f"No data found for item_code '{item_code}' and brand '{brand}'",
                                  status_code=404, message_code="NOT_FOUND",
-                                 error_message="Please check item_code and brand combination")
+                                 error_message="Please check item_code and brand combination",
+                                 data={"searched_for": {"item_code": item_code, "brand": brand},
+                                       "available_combinations": [{"item_code": f['item_code'], "brand": f['brand']} for f in static_data['frames_data'][:5]]})
         
         # Return matching data
         return create_response(error=False, message="Upload model data found successfully", status_code=200,
@@ -307,6 +344,9 @@ def edit_upload_model_view(request):
         return create_response(error=True, message="Failed to edit upload model", status_code=500, 
                              message_code="INTERNAL_SERVER_ERROR", error_message=str(e))
 
+# Global storage for deleted static data items (in-memory)
+DELETED_STATIC_ITEMS = set()
+
 # DELETE UPLOAD MODEL BY ID API
 @api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
@@ -316,6 +356,8 @@ def delete_upload_model_view(request, model_id):
     URL parameter: model_id
     """
     try:
+        global DELETED_STATIC_ITEMS
+        
         # First try database
         try:
             upload_model = UploadModel.objects.get(id=model_id)
@@ -343,6 +385,9 @@ def delete_upload_model_view(request, model_id):
             # Find matching frame
             for frame in frames_data:
                 if frame['id'] == int(model_id):
+                    # Add to deleted items set
+                    DELETED_STATIC_ITEMS.add(int(model_id))
+                    
                     return create_response(error=False, message=f"Static frame '{frame['item_code']}' deleted successfully", 
                                          status_code=200, message_code="OK", 
                                          data={"deleted_id": model_id, "item_code": frame['item_code'], "brand": frame['brand'], "source": "static_data"})
@@ -359,12 +404,32 @@ def delete_upload_model_view(request, model_id):
 @permission_classes([IsAuthenticated])
 def list_upload_models_view(request):
     """
-    List all Upload Models
+    List all Upload Models with pagination, search, and sorting
     Shows all items that have been added through upload-models endpoint + static test data
+    
+    Query parameters:
+    - page: Page number (default: 1)
+    - limit: Items per page (default: 10, max: 100)
+    - search: Search term for item_code, brand, name, description
+    - sortField: Field to sort by (item_code, brand, name, category, price, upload_date)
+    - sortOrder: asc or desc (default: desc for upload_date, asc for others)
     """
     try:
         import os
         
+        # Get pagination parameters
+        page = int(request.GET.get('page', 1))
+        limit = min(int(request.GET.get('limit', 10)), 100)  # Max 100 items per page
+        search = request.GET.get('search', '').strip()
+        sort_field = request.GET.get('sortField', 'upload_date')
+        sort_order = request.GET.get('sortOrder', 'desc' if sort_field == 'upload_date' else 'asc')
+        
+        # Validate pagination parameters
+        if page < 1:
+            page = 1
+        if limit < 1:
+            limit = 10
+            
         # Get all upload models (optionally filter by current user)
         if request.user.is_superuser:
             upload_models = UploadModel.objects.all().order_by('-upload_date')
@@ -399,7 +464,7 @@ def list_upload_models_view(request):
                 
             models_list.append(model_data)
         
-        # Add static test data
+        # Add static test data (excluding deleted items)
         static_data_path = os.path.join(os.path.dirname(__file__), 'static_test_data.json')
         try:
             with open(static_data_path, 'r') as f:
@@ -407,27 +472,94 @@ def list_upload_models_view(request):
                 frames_data = data.get('frames_data', [])
                 
                 for frame in frames_data:
-                    models_list.append({
-                        "id": frame['id'],
-                        "item_code": frame['item_code'],
-                        "brand": frame['brand'],
-                        "name": frame['name'],
-                        "description": frame['description'],
-                        "category": frame['category'],
-                        "price": frame['price'],
-                        "dynamic_attributes": {},
-                        "uploaded_by": "static_data",
-                        "upload_date": "2025-08-21T00:00:00.000000+00:00",
-                        "last_modified": "2025-08-21T00:00:00.000000+00:00",
-                        "is_active": True,
-                        "source": "static_test_data"
-                    })
+                    # Skip deleted static items
+                    if frame['id'] not in DELETED_STATIC_ITEMS:
+                        models_list.append({
+                            "id": frame['id'],
+                            "item_code": frame['item_code'],
+                            "brand": frame['brand'],
+                            "name": frame['name'],
+                            "description": frame['description'],
+                            "category": frame['category'],
+                            "price": frame['price'],
+                            "dynamic_attributes": {},
+                            "uploaded_by": "static_data",
+                            "upload_date": "2025-08-21T00:00:00.000000+00:00",
+                            "last_modified": "2025-08-21T00:00:00.000000+00:00",
+                            "is_active": True,
+                            "source": "static_test_data"
+                        })
         except FileNotFoundError:
             pass  # If static data file doesn't exist, just show database records
         
-        return create_response(error=False, message=f"Found {len(models_list)} upload models", 
-                             status_code=200, message_code="OK", 
-                             data={"total_count": len(models_list), "models": models_list})
+        # Apply search filter if provided
+        if search:
+            search_lower = search.lower()
+            filtered_list = []
+            for model in models_list:
+                if (search_lower in model['item_code'].lower() or
+                    search_lower in model['brand'].lower() or
+                    search_lower in model['name'].lower() or
+                    search_lower in model['description'].lower() or
+                    search_lower in model['category'].lower()):
+                    filtered_list.append(model)
+            models_list = filtered_list
+        
+        # Apply sorting
+        reverse_sort = sort_order.lower() == 'desc'
+        valid_sort_fields = ['item_code', 'brand', 'name', 'category', 'price', 'upload_date', 'id']
+        
+        if sort_field in valid_sort_fields:
+            if sort_field == 'price':
+                # Convert price to float for proper numeric sorting
+                models_list.sort(key=lambda x: float(x['price']) if x['price'].replace('.', '').isdigit() else 0, reverse=reverse_sort)
+            else:
+                models_list.sort(key=lambda x: x.get(sort_field, ''), reverse=reverse_sort)
+        
+        # Calculate pagination
+        total_items = len(models_list)
+        total_pages = (total_items + limit - 1) // limit  # Ceiling division
+        start_index = (page - 1) * limit
+        end_index = start_index + limit
+        
+        # Get items for current page
+        paginated_models = models_list[start_index:end_index]
+        
+        # Prepare pagination metadata
+        pagination_info = {
+            "current_page": page,
+            "total_pages": total_pages,
+            "total_items": total_items,
+            "items_per_page": limit,
+            "has_next": page < total_pages,
+            "has_previous": page > 1,
+            "start_index": start_index + 1 if total_items > 0 else 0,
+            "end_index": min(end_index, total_items)
+        }
+        
+        # Add search and sort info if applied
+        filter_info = {}
+        if search:
+            filter_info["search_term"] = search
+            filter_info["search_applied"] = True
+        if sort_field != 'upload_date' or sort_order != 'desc':
+            filter_info["sort_field"] = sort_field
+            filter_info["sort_order"] = sort_order
+        
+        response_data = {
+            "pagination": pagination_info,
+            "models": paginated_models
+        }
+        
+        if filter_info:
+            response_data["filters"] = filter_info
+        
+        message = f"Found {total_items} upload models"
+        if search:
+            message += f" matching '{search}'"
+        
+        return create_response(error=False, message=message, 
+                             status_code=200, message_code="OK", data=response_data)
         
     except Exception as e:
         return create_response(error=True, message="Failed to retrieve upload models", status_code=500, 

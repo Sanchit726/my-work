@@ -43,8 +43,26 @@ urlpatterns = [
     # 7.3. Frame Detection Delete
     path('frame-detection/delete/', frame_detection_delete_view, name='frame_detection_delete'),
     
+    # 7.3.1. Frame Detection Delete by Shelf ID
+    path('frame-detection/delete/<str:shelf_id>/', frame_detection_delete_view, name='frame_detection_delete_by_id'),
+    
     # 7.4. Frame Detection List
     path('frame-detection/list/', frame_detection_list_view, name='frame_detection_list'),
+    
+    # 9. Shelf Configuration (aliases for frame detection)
+    path('shelf-configuration/', frame_detection_view, name='shelf_configuration'),
+    
+    # 9.1. Shelf Configuration Update
+    path('shelf-configuration/update/', frame_detection_update_view, name='shelf_configuration_update'),
+    
+    # 9.2. Shelf Configuration Delete
+    path('shelf-configuration/delete/', frame_detection_delete_view, name='shelf_configuration_delete'),
+    
+    # 9.2.1. Shelf Configuration Delete by Shelf ID
+    path('shelf-configuration/delete/<str:shelf_id>/', frame_detection_delete_view, name='shelf_configuration_delete_by_id'),
+    
+    # 9.3. Shelf Configuration List
+    path('shelf-configuration/list/', frame_detection_list_view, name='shelf_configuration_list'),
     
     # 8. Upload Models Create from Static Data
     path('upload-models/', create_upload_model_view, name='create_upload_model'),
